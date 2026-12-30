@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+/audio/jarvis-audio
+/audio/jarvis-micwatch
+.DS_Store
+# personal data belongs in ~/.jarvis, never here; these are for the day someone puts it here anyway
+/config.json
+/tuning.json
+/state.json
+/schedule.json
+/journal/
+/talks/
+/voice/
+/models/
+*.log
+.claude/settings.local.json

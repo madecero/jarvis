@@ -1,0 +1,30 @@
+{
+  "owner": "Sam",
+  "about_owner": "Sam runs a small bakery and is learning Spanish.",
+  "permission_mode": "auto",
+  "workspaces": {
+    "bakery": {
+      "dir": "~/Documents/Bakery",
+      "about": "the bakery: orders, suppliers, the website, the bakery's calendar and email.",
+      "notes": "work"
+    },
+    "general": {
+      "dir": "~/.jarvis/general",
+      "about": "anything that is not the bakery: web lookups, how-to and household questions, general research.",
+      "no_connectors": true,
+      "notes": "personal"
+    }
+  },
+  "notes": {
+    "enabled": false,
+    "vaults": {
+      "work": { "path": "~/Documents/Bakery Notes", "preset": "work", "about": "Sam's bakery: its customers, suppliers, recipes and decisions" },
+      "personal": { "path": "~/Documents/Life Notes", "preset": "personal" }
+    },
+    "talks": ["personal"]
+  },
+  "review": { "enabled": false },
+  "notify_command": null,
+  "voice": "bm_george",
+  "voice_lang": "en-gb"
+}

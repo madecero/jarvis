@@ -1,0 +1,25 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15       # Apple silicon
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Python packages
+        run: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+      - name: Shell scripts and Swift helpers
+        run: |
+          bash -n install.sh uninstall.sh jarvis tests/run.sh
+          swiftc -O -swift-version 5 audio/jarvis_audio.swift -o /tmp/a
+          swiftc -O -swift-version 5 audio/jarvis_micwatch.swift -o /tmp/b
+      - name: Tests
+        run: tests/run.sh

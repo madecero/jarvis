@@ -1,0 +1,134 @@
+#!/bin/bash
+# Control Jarvis. `jarvis help` lists the commands.
+SELF="$0"; while [ -L "$SELF" ]; do t=$(readlink "$SELF"); case "$t" in /*) SELF="$t" ;; *) SELF="$(dirname "$SELF")/$t" ;; esac; done
+CODE="$(cd "$(dirname "$SELF")" && pwd -P)"
+export JARVIS_HOME="${JARVIS_HOME:-$HOME/.jarvis}"
+PY="$CODE/.venv/bin/python"; LABEL=local.jarvis.voice; DOMAIN="gui/$(id -u)"
+LA="$HOME/Library/LaunchAgents"; LOG="$JARVIS_HOME/logs/jarvis.log"; PIDFILE="$JARVIS_HOME/jarvis.pid"
+[ -x "$PY" ] || { echo "Jarvis is not installed yet. Run: $CODE/install.sh"; exit 1; }
+
+running() { launchctl print "$DOMAIN/${1:-$LABEL}" >/dev/null 2>&1; }
+
+# Send one JSON request to the running service and print its answer (nothing if it is not running).
+ctl() {
+  JARVIS_REQ="$1" "$PY" -c '
+import json, os, socket
+s = socket.socket(socket.AF_UNIX); s.settimeout(10)
+s.connect(os.path.join(os.environ["JARVIS_HOME"], "control.sock"))
+s.sendall((os.environ["JARVIS_REQ"] + "\n").encode())
+print(json.loads(s.makefile().readline())["text"])' 2>/dev/null
+}
+
+case "${1:-status}" in
+  on)     # write the background jobs config.json calls for, and start them
+    want=$("$PY" "$CODE/setup_tools.py" jobs) || { echo "$want"; exit 1; }
+    for l in local.jarvis.notes local.jarvis.review; do      # the nightly ones: always loaded fresh, so a changed setting counts
+      running "$l" && launchctl bootout "$DOMAIN/$l"
+      grep -qx "$l" <<<"$want" && launchctl enable "$DOMAIN/$l" && launchctl bootstrap "$DOMAIN" "$LA/$l.plist"
+    done
+    launchctl enable "$DOMAIN/$LABEL"
+    running || launchctl bootstrap "$DOMAIN" "$LA/$LABEL.plist" || { echo "macOS would not start it. Try: jarvis doctor"; exit 1; }
+    echo "Jarvis is on. Say \"Jarvis, ...\" (give it a few seconds to load)."
+    ;;
+  off)
+    for l in "$LABEL" local.jarvis.notes local.jarvis.review; do
+      running "$l" && launchctl bootout "$DOMAIN/$l"
+      launchctl disable "$DOMAIN/$l"      # stays off across logins until 'jarvis on'
+    done
+    echo "Jarvis is off. The microphone is released."
+    ;;
+  restart)   # waits for a quiet moment so nothing is cut off;  jarvis restart now  does not wait
+    if running && [ "$2" != "now" ]; then
+      last=""
+      for i in $(seq 1 600); do
+        why=$(ctl '{"op": "idle"}')
+        case "$why" in idle|""|FAILED*) why=""; break ;; esac
+        [ "$why" = "$last" ] || echo "waiting to restart: $why"
+        last="$why"; sleep 1
+      done
+      [ -z "$why" ] || { echo "Still busy after 10 minutes ($why). Not restarted. Use: jarvis restart now"; exit 1; }
+    fi
+    running && launchctl kickstart -k "$DOMAIN/$LABEL" || "$0" on
+    ;;
+  ask)    # type a request instead of saying it:  jarvis ask "what time is it in Tokyo"
+    shift
+    quiet=0; [ "$1" = "--quiet" ] && { quiet=1; shift; }      # --quiet: the answer is logged, not spoken (for tests, so nothing is said to the room)
+    [ -n "$*" ] || { echo 'usage: jarvis ask [--quiet] "your request"'; exit 1; }
+    out=$(JARVIS_TEXT="$*" JARVIS_QUIET=$quiet "$PY" -c 'import json, os; print(json.dumps({"op": "heard", "text": os.environ["JARVIS_TEXT"], "quiet": os.environ["JARVIS_QUIET"] == "1"}))')
+    out=$(ctl "$out"); echo "${out:-Jarvis is not running (jarvis on)}"
+    ;;
+  enroll)   # teach Jarvis your voice: read the passage aloud until the chime (about 45 seconds)
+    out=$(ctl '{"op": "enroll_start"}')
+    [ -n "$out" ] || { echo "Jarvis is not running (jarvis on)"; exit 1; }
+    echo "Read this aloud in your normal voice, from where you usually sit. Start whenever you like."
+    echo "Jarvis says \"Got it\" when it has enough (about 20 seconds of speech). If you reach the end first, just wait."
+    echo "Best done when nobody else is talking. Only a voiceprint is kept, no audio."
+    echo; ctl '{"op": "enroll_text"}' | fold -s -w 78; echo
+    shown=-1
+    for i in $(seq 1 400); do
+      s=$(ctl '{"op": "enroll_status"}')
+      case "$s" in
+        listening*) n=${s#listening }; got=${n%/*}
+                    if [ $((got / 5)) -ne "$shown" ]; then shown=$((got / 5)); echo "  heard $n seconds of speech"; fi ;;
+        done*)      echo "Done: ${s#done }"; exit 0 ;;
+        failed*)    echo "Did not finish: ${s#failed }"; exit 1 ;;
+        working*)   ;;
+        *)          echo "Enrollment stopped ($s)"; exit 1 ;;
+      esac
+      sleep 0.5
+    done
+    ctl '{"op": "enroll_cancel"}' >/dev/null; echo "Timed out."; exit 1
+    ;;
+  voice)    # jarvis voice: show the voiceprint;  jarvis voice forget: delete it
+    if [ "$2" = "forget" ]; then ctl '{"op": "voice", "forget": true}'; else ctl '{"op": "voice"}'; fi
+    ;;
+  sessions)   # jarvis sessions: what is open and what closed lately;  jarvis sessions clear: close everything open
+    if [ "$2" = "clear" ]; then out=$(ctl '{"op": "sessions", "clear": true}'); else out=$(ctl '{"op": "sessions"}'); fi
+    echo "${out:-Jarvis is not running (jarvis on)}"
+    ;;
+  schedule)   # jarvis schedule: reminders and timed tasks that are set;  jarvis schedule cancel NUMBER
+    if [ "$2" = "cancel" ] && [ -n "$3" ]; then
+      req=$(JARVIS_TEXT="$3" "$PY" -c 'import json, os; print(json.dumps({"op": "cancel_scheduled", "target": os.environ["JARVIS_TEXT"]}))')
+      out=$(ctl "$req")
+    else out=$(ctl '{"op": "list_scheduled"}'); fi
+    echo "${out:-Jarvis is not running (jarvis on)}"
+    ;;
+  hush)   # stop talking and cancel the current task
+    [ -f "$PIDFILE" ] && kill -USR1 "$(cat "$PIDFILE")" && echo "Hushed."
+    ;;
+  status)
+    if running; then
+      launchctl print "$DOMAIN/$LABEL" | grep -E "^\s*(state|pid) =" | sed 's/^[[:space:]]*/  /'
+      mic=$(ctl '{"op": "mic"}'); [ -z "$mic" ] || echo "  microphone: $mic"
+    else
+      echo "  Jarvis is off (jarvis on to start)"
+    fi
+    echo "  recent:"; tail -n 8 "$LOG" 2>/dev/null | sed 's/^/    /'
+    ;;
+  notes)    # the optional notes: jarvis notes search VAULT words;  jarvis notes help
+    shift; [ "$1" = help ] && set -- --help; exec "$PY" "$CODE/notes/notes.py" "$@"
+    ;;
+  review)   # the optional nightly review: jarvis review report;  jarvis review help
+    shift; [ "$1" = help ] && set -- --help; exec "$PY" "$CODE/review/jarvis_review.py" "$@"
+    ;;
+  doctor)   # what works, what is missing, and what to do about it
+    exec "$PY" "$CODE/setup_tools.py" doctor
+    ;;
+  log)
+    tail -n 40 -f "$LOG"
+    ;;
+  *)
+    cat <<'HELP'
+usage: jarvis COMMAND
+  on, off, restart [now]    start, stop, or restart (restart waits for a quiet moment)
+  status, log, doctor       what it is doing, its log, and a full check of the setup
+  ask [--quiet] "..."       type a request instead of saying it (--quiet: the answer is only logged)
+  hush                      stop talking and cancel the current task
+  enroll, voice [forget]    teach it your voice; show or delete the voiceprint
+  sessions [clear]          agent sessions that are open or closed lately
+  schedule [cancel N]       reminders and timed tasks
+  notes ..., review ...     the optional parts, when they are turned on
+HELP
+    [ "$1" = help ] || exit 1
+    ;;
+esac
