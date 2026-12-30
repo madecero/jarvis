@@ -205,7 +205,9 @@ def notes_on():
 
 def fill(template, **more):
     """A prompt with the owner's name and the like put in."""
-    for k, v in {"owner": OWNER, "about_owner": (cfg["about_owner"].strip() + "\n") if cfg["about_owner"].strip() else "", **more}.items():
+    about = f"{cfg['about_owner'].strip()}\nCall {OWNER} \"they\" unless the line above says otherwise. Never guess from the name.\n" if cfg["about_owner"].strip() \
+        else f"Call {OWNER} \"they\". Never guess from the name.\n"
+    for k, v in {"owner": OWNER, "about_owner": about, **more}.items():
         template = template.replace("{" + k + "}", v)
     return template
 

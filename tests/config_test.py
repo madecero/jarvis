@@ -59,6 +59,7 @@ ok("with notes and review on, their tools are offered and described", {"save_tal
 ok("with them off, the tools do not exist", isinstance(off_tools, dict) and "start_agent" in off_tools and not {"save_talk", "note_improvement", "morning_report"} & set(off_tools))
 ok("and Jarvis is not told about them", off_prompt and not any(w in off_prompt for w in ("save_talk", "note_improvement", "morning_report", "vault", "notes (pages")))
 ok("the owner's name is filled in everywhere", "Sam's Mac" in off_prompt and "{owner}" not in off_prompt + on_prompt and not any("{owner}" in v for v in on_tools.values()))
+ok("Jarvis is told not to guess he or she from a name", 'Call Sam "they"' in off_prompt)
 ok("no placeholder is left in the instructions", not any(p in on_prompt + off_prompt for p in ("{workspaces}", "{extras}", "{ping}", "{recall_notes}", "{about_owner}")))
 ok("each workspace is described to Jarvis", "- side-job: a side job" in off_prompt)
 
